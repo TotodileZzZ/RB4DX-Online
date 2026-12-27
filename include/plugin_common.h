@@ -1,4 +1,14 @@
 #define PLUGIN_NAME "RB4DX"
+
+/* o mesmo codigo serve aos dois consoles: so mudam o nome nos avisos e o registro */
+#ifdef RB4DX_PS4
+#define CONSOLE "PS4"
+#define LOG_ONLINE "/data/GoldHEN/RB4DX/ps4_debug.txt"
+#else
+#define CONSOLE "PS5"
+#define LOG_ONLINE "/data/GoldHEN/RB4DX/ps5_debug.txt"
+#endif
+
 #define final_printf(a, args...) klog("[" PLUGIN_NAME "] " a, ##args)
 
 #include "rb4/data.h"

@@ -2,12 +2,19 @@
     main.c - RB4DX
     Initialisation code for the RB4DX plugin.
     Licensed under the GNU Lesser General Public License version 2.1, or later.
+
+    Modificado em dezembro de 2026 (RB4DX-Online): entradas para o nexHEN, registro,
+    avisos e chamada do online proprio.
 */
 
 #include <stdio.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
+#ifdef PS5_DEBUG
+#include <fcntl.h>
+#include <string.h>
+#endif
 
 #define attr_module_hidden __attribute__((weak)) __attribute__((visibility("hidden")))
 #define attr_public __attribute__((visibility("default")))
@@ -24,6 +31,12 @@
 #include "sorthooks.h"
 #include "DTAFuncs.h"
 #include "Autoplay.h"
+#include "Camera.h"
+#include "auth_offline.h"
+#include "online_unlock.h"
+#include "ssl_bypass.h"
+#include "psn_local.h"
+#include "partida_online.h"
 #include "rb4/data.h"
 #include "rb4/songmetadata.h"
 #include "rb4/gemsmasher.h"
@@ -100,6 +113,17 @@ void NewFile_hook(const char* path, FileMode mode) {
     strcat(gamepath, GameRawfilesFolder);
     strcat(gamepath, path);
     const char* newpath = rawpath;
+#ifdef PS5_DEBUG
+    if (strstr(path, "net") || strstr(path, "dingo") || strstr(path, "config/include")) {
+        int fd = open(LOG_ONLINE, O_WRONLY | O_CREAT | O_APPEND, 0777);
+        if (fd >= 0) {
+            char line[2300];
+            int n = snprintf(line, sizeof(line), "FILE: '%s' mode=%d -> %s\n",
+                             path, (int)mode, file_exists(newpath) ? "OVERRIDE" : "original");
+            write(fd, line, n); close(fd);
+        }
+    }
+#endif
     if (file_exists(newpath)) {
         if (PrintRawfiles) final_printf("Loading rawfile: %s\n", newpath);
         HOOK_CONTINUE(NewFile, void (*)(const char*, FileMode), gamepath, kReadNoArk);
@@ -511,6 +535,7 @@ bool DoSetColor_hook(void* component, void* proppath, void* propinfo, Color* col
     Color newcolory;
     Color newcolorb;
     Color newcoloro;
+    Color newcolorod;
 
     //none
     if (
@@ -579,11 +604,11 @@ bool DoSetColor_hook(void* component, void* proppath, void* propinfo, Color* col
     }
     //OD
     if ((red == 193) && (green == 176) && (blue == 147)) {
-        newcoloro.r = (float)get_plugin_var("gemcolodr") / 255;
-        newcoloro.g = (float)get_plugin_var("gemcolodg") / 255;
-        newcoloro.b = (float)get_plugin_var("gemcolodb") / 255;
-        newcoloro.a = 1.0;
-        return HOOK_CONTINUE(DoSetColor, bool(*)(void*, void*, void*, Color*, Color*, bool), component, proppath, propinfo, color, &newcoloro, param_6);
+        newcolorod.r = (float)get_plugin_var("gemcolodr") / 255;
+        newcolorod.g = (float)get_plugin_var("gemcolodg") / 255;
+        newcolorod.b = (float)get_plugin_var("gemcolodb") / 255;
+        newcolorod.a = 1.0;
+        return HOOK_CONTINUE(DoSetColor, bool(*)(void*, void*, void*, Color*, Color*, bool), component, proppath, propinfo, color, &newcolorod, param_6);
     }
     return HOOK_CONTINUE(DoSetColor, bool(*)(void*, void*, void*, Color*, Color*, bool), component, proppath, propinfo, color, toset, param_6);
 }
@@ -685,16 +710,6 @@ float GetPadExtraLag_hook(JoypadType JoypadType, LagContext LagContext) {
     return 1.0;
 }
 
-void(*ApplyCameraShake)(long, void*, void*, void*);
-HOOK_INIT(ApplyCameraShake);
-void ApplyCameraShake_hook(long param_1, void* param_2, void* param_3, void* param_4) {
-    bool noshake = (get_plugin_var("noshake") != 0);
-    if (noshake)
-        return;
-    HOOK_CONTINUE(ApplyCameraShake, void (*)(long, void*, void*, void*), param_1, param_2, param_3, param_4);
-    return;
-}
-
 //bool(*InSlopWindow)(void*, float, float);
 //HOOK_INIT(InSlopWindow);
 //bool InSlopWindow_hook(void* param_1, float param_2, float param_3) {
@@ -753,25 +768,103 @@ void ApplyCameraShake_hook(long param_1, void* param_2, void* param_3, void* par
 //    return This->StubPtr;
 //}
 
-bool(*IsEmoteCamGroup)(void*);
-HOOK_INIT(IsEmoteCamGroup);
-bool IsEmoteCamGroup_hook(void* param_1) {
-    int force = get_plugin_var("player_intros");
-    if (force == 1)
-        return true;
-    //HOOK_CONTINUE doesn't work here so I just copied the ghidra pseudocode
-    //this sucks - LX
-    if (*(char*)(param_1 + 0x8990) == '\0') {
-        return false;
-    }
-    if (*(char*)(param_1 + 0x8991) != '\0') {
-        return false;
-    }
-    return *(char*)(param_1 + 0xb54) != '\0';
+//typedef struct _Vector2 {
+//    float x;
+//    float y;
+//} Vector2;
+
+//typedef struct _Rect {
+//    float x;
+//    float y;
+//    float w;
+//    float h;
+//} Rect;
+
+//void(*DrawText2D)(void*, char*, Vector2*, void*, Rect*, Vector2*);
+//HOOK_INIT(DrawText2D);
+//void DrawText2D_hook(void* rndcontext, char* text, Vector2* posa, void* textparams, Rect* rect, Vector2* posb) {
+//    HOOK_CONTINUE(DrawText2D, void (*)(void*, char*, Vector2*, void*, Rect*, Vector2*), rndcontext, text, posa, textparams, rect, posb);
+//    return;
+//}
+
+/* ---------- registro e avisos (PS4 com GoldHEN e PS5 com nexHEN) ---------- */
+#include <fcntl.h>
+extern int *__error(void);
+#define PS5_ERRNO (*__error())
+#define PS5_LOG LOG_ONLINE
+
+static void ps5_file(const char *msg) {
+    int fd = open(PS5_LOG, O_WRONLY | O_CREAT | O_APPEND, 0777);
+    if (fd >= 0) { write(fd, msg, strlen(msg)); write(fd, "\n", 1); close(fd); }
 }
 
-int32_t attr_public module_start(size_t argc, const void *args)
+static void ps5_log(bool notify, const char *fmt, ...) {
+    char msg[480];
+    va_list a; va_start(a, fmt); vsnprintf(msg, sizeof(msg), fmt, a); va_end(a);
+#ifndef PS5_DEBUG
+    /* versao final: so registra/avisa erros */
+    if (strstr(msg, "ERRO") == NULL) return;
+#endif
+    ps5_file(msg);
+#ifdef RB4DX_PS4
+    /* no PS4 os passos vao so para o registro; na tela, erros e o aviso final */
+    if (strstr(msg, "ERRO") == NULL) notify = false;
+#endif
+    if (notify) {
+        OrbisNotificationRequest b = { 0 };
+        b.type = NotificationRequest;
+        b.targetId = -1;
+        snprintf(b.message, sizeof(b.message), "RB4DX " CONSOLE ": %s", msg);
+        sceKernelSendNotificationRequest(0, &b, sizeof(b), 0);
+    }
+}
+
+static __attribute__((unused)) void ps5_diag(const char *via) {
+    ps5_log(false, "==== start via %s, pid %d ====", via, getpid());
+
+    int fd = open(PS5_LOG, O_WRONLY | O_CREAT | O_APPEND, 0777);
+    int open_err = fd < 0 ? PS5_ERRNO : 0;
+    if (fd >= 0) close(fd);
+    struct stat st;
+    int st_ret = stat(RB4DX_PATH "/ps4/config/rb_config.dta_dta_ps4", &st);
+    int st_err = st_ret == 0 ? 0 : PS5_ERRNO;
+    ps5_log(true, "1/4 entrou (%s). /data log=%s (%d), rb_config=%s (%d)",
+            via, open_err ? "FALHOU" : "ok", open_err, st_ret == 0 ? "ok" : "FALHOU", st_err);
+
+    OrbisAppInfo ai;
+    memset(&ai, 0, sizeof(ai));
+    int r0 = sceKernelGetAppInfo(getpid(), &ai);
+    char tid[16] = { 0 };
+    memcpy(tid, ai.TitleId, sizeof(tid) - 1);
+    ps5_log(false, "AppInfo(getpid) ret=0x%x title='%s'", r0, tid);
+
+    int count = 0;
+    uint64_t eboot = 0;
+    OrbisKernelModuleInfoEx info;
+    for (int h = 0; h < 1024; h++) {
+        memset(&info, 0, sizeof(info));
+        info.size = sizeof(info);
+        if (sceKernelGetModuleInfoInternal(h, &info) < 0) continue;
+        count++;
+        ps5_log(false, "  mod h=%d '%s' seg0=0x%lx", h, info.name, (uint64_t)info.segmentInfo[0].address);
+        if (strcmp(info.name, "eboot.bin") == 0) eboot = (uint64_t)info.segmentInfo[0].address;
+    }
+    ps5_log(true, "2/4 titulo='%s' (ret 0x%x), %d modulos, eboot=0x%lx", tid, r0, count, eboot);
+}
+
+static bool rb4dx_started = false;
+
+static int32_t rb4dx_start(const char *via)
 {
+    if (rb4dx_started) {
+        ps5_log(false, "start via %s ignorado (ja iniciado)", via);
+        return 0;
+    }
+    rb4dx_started = true;
+#ifdef PS5_DEBUG
+    ps5_diag(via);
+#endif
+
     uint64_t base_address = get_base_address();
 
     if (is_emu) {
@@ -779,12 +872,20 @@ int32_t attr_public module_start(size_t argc, const void *args)
     }
 
     if (base_address == 0) {
-        final_printf("Couldn't get eboot base address!\n");
+        ps5_log(true, "3/4 ERRO: get_base_address()=0 (is_emu=%d). Parando.", is_emu);
+        return 0;
+    }
+
+    /* testa se o codigo do jogo pode ser alterado */
+    void *probe = (void*)((base_address + 0x00376d40) & ~0x3FFFULL);
+    int mp = sceKernelMprotect(probe, 0x4000, VM_PROT_ALL);
+    ps5_log(true, "3/4 base=0x%lx, mprotect RWX=0x%x. Aplicando hooks...", base_address, mp);
+    if (mp < 0) {
+        ps5_log(true, "ERRO: o console recusou deixar o codigo gravavel (0x%x). Parando para nao travar.", mp);
         return 0;
     }
 
     final_printf("Applying RB4DX hooks, base addr: 0x%lx\n", base_address);
-    DoNotificationStatic("RB4DX Plugin loaded!\nIf you paid for this mod, you were SCAMMED");
 
     NewFile = (void*)(base_address + 0x00376d40);
     GameRestart = (void*)(base_address + 0x00a46710);
@@ -797,14 +898,14 @@ int32_t attr_public module_start(size_t argc, const void *args)
     DoSetColor = (void*)(base_address + 0x001a7320);
     DataExecuteString = (void*)(base_address + 0x0021f0e0);
     GetPadExtraLag = (void*)(base_address + 0x003901f0);
-    ApplyCameraShake = (void*)(base_address + 0x0104c480);
     //InSlopWindow = (void*)(base_address + 0x01230e30);
-    IsEmoteCamGroup = (void*)(base_address + 0x00d2a250);
+    //DrawText2D = (void*)(base_address + 0x003e49c0);
 
     // apply all hooks
     InitDTAHooks();
     InitAutoplayHooks();
     InitSortHooks();
+    InitCameraHooks();
     HOOK(GameRestart);
     HOOK(GetTitle);
     HOOK(GetArtist);
@@ -814,23 +915,66 @@ int32_t attr_public module_start(size_t argc, const void *args)
     HOOK(UpdateColors);
     HOOK(DoSetColor);
     HOOK(GetPadExtraLag);
-    HOOK(ApplyCameraShake);
-    HOOK(IsEmoteCamGroup);
+    //HOOK(DrawText2D);
     //Detour_Construct(&Detour_InSlopWindow, DetourMode_x64);
     //Detour_DetourFunctionspecial(&Detour_InSlopWindow, (uint64_t)InSlopWindow, (void*)(&InSlopWindow_hook));
 
     //HOOK(InSlopWindow);
 
+    ps5_log(true, lens_flares_ok ? "reflexos de luz: aplicados" : "ERRO: reflexos de luz nao aplicados (codigo diferente)");
+    InitAuthOfflineHook(base_address);
+    int total_unlock = 0;
+    int ok_unlock = InitOnlineUnlock(base_address, &total_unlock);
+    ps5_log(true, "online unlock: %d de %d patches aplicados", ok_unlock, total_unlock);
+    bool ok_https = InitSslBypass(base_address);
+    bool ok_psn = InitPsnLocal(base_address);
+    bool ok_partida = InitPartidaOnline(base_address);
+    bool online_ok = ok_unlock == total_unlock && ok_https && ok_psn && ok_partida;
+    if (!online_ok)
+        ps5_log(true, "ERRO: online proprio incompleto (%d de %d, https %d, conta e salas %d, musica %d)",
+                ok_unlock, total_unlock, ok_https, ok_psn, ok_partida);
+
+    ps5_log(true, "4/4 hooks aplicados! RB4DX carregado.");
+#ifdef RB4DX_PS4
+    DoNotificationStatic(online_ok
+        ? "RB4DX Plugin loaded! Online proprio: ligado\nIf you paid for this mod, you were SCAMMED"
+        : "RB4DX Plugin loaded! Online proprio: DESLIGADO\nIf you paid for this mod, you were SCAMMED");
+#else
+    DoNotificationStatic("RB4DX Plugin loaded!\nIf you paid for this mod, you were SCAMMED");
+#endif
     return 0;
 }
 
-int32_t attr_public module_stop(size_t argc, const void *args)
+/* O GoldHEN do PS4 chama o plugin com a pilha 8 bytes fora do alinhamento de 16, e o
+   compilador usa instrucoes (movaps) que derrubam o jogo nesse caso. As entradas
+   acertam a pilha antes de qualquer outra coisa. */
+#define ENTRADA attr_public __attribute__((force_align_arg_pointer))
+
+/* GoldHEN antigo chama module_start; nexHEN procura plugin_load */
+int32_t ENTRADA module_start(size_t argc, const void *args)
+{
+    return rb4dx_start("module_start");
+}
+
+int32_t ENTRADA plugin_load(int32_t argc, const char *argv[])
+{
+    return rb4dx_start("plugin_load");
+}
+
+int32_t ENTRADA plugin_unload(int32_t argc, const char *argv[])
+{
+    return 0;
+}
+
+int32_t ENTRADA module_stop(size_t argc, const void *args)
 {
     final_printf("Stopping plugin...\n");
     // unhook everything just in case
+    DestroyAuthOfflineHook();
     DestroyDTAHooks();
     DestroyAutoplayHooks();
     DestroySortHooks();
+    DestroyCameraHooks();
     UNHOOK(GameRestart);
     UNHOOK(GetTitle);
     UNHOOK(GetArtist);
@@ -840,6 +984,5 @@ int32_t attr_public module_stop(size_t argc, const void *args)
     UNHOOK(UpdateColors);
     UNHOOK(DoSetColor);
     UNHOOK(GetPadExtraLag);
-    UNHOOK(ApplyCameraShake);
     return 0;
 }

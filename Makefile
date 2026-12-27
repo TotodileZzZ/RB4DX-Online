@@ -3,10 +3,10 @@ OUTPUT_PRX   := $(shell basename $(CURDIR))
 TARGET       := $(BUILD_FOLDER)/$(OUTPUT_PRX)
 TARGET_ELF   := $(BUILD_FOLDER)/$(OUTPUT_PRX)
 TARGETSTUB   := $(OUTPUT_PRX).so
-O_FLAG       := -O3
+O_FLAG       := -O3 -fno-builtin-bcmp
 
 # Libraries linked into the ELF.
-LIBS := -lGoldHEN_Hook -lkernel -lSceLibcInternal -lSceSysmodule -lScePad
+LIBS := -lGoldHEN_Hook -lkernel -lSceLibcInternal -lSceSysmodule -lScePad -lSceHttp
 
 EXTRAFLAGS := -D__USE_KLOG__ -D__FINAL__=1
 
