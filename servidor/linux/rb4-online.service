@@ -1,0 +1,18 @@
+# Servico do usuario (sem root). Ajuste a pasta se nao for ~/RB4DX-Online:
+#   mkdir -p ~/.config/systemd/user && cp rb4-online.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now rb4-online
+#   loginctl enable-linger $USER          (para ligar junto com a maquina)
+[Unit]
+Description=Rock Band 4 online (servidor proprio)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/RB4DX-Online/servidor
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -u %h/RB4DX-Online/servidor/servidor_https.py 30800
+Restart=always
+RestartSec=5
+MemoryMax=512M
+
+[Install]
+WantedBy=default.target

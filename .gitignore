@@ -14,3 +14,16 @@ RB4DX-Autoplay/.DS_Store
 *.o
 *.prx
 *.sprx
+
+# servidor: chaves, dados e registros de cada um, e o que e compilado
+servidor/*.pem
+servidor/dados/
+servidor/logs/
+*.dll
+*.so
+*.pdb
+*.lib
+*.exp
+obj/
+__pycache__/
+net.dta_*
